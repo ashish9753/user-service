@@ -1,6 +1,7 @@
 package com.ashishdev.userservice.controller;
 
 import com.ashishdev.userservice.dto.UserRequestDTO;
+import com.ashishdev.userservice.dto.LoginResponseDTO;
 import com.ashishdev.userservice.dto.UserResponseDTO;
 import com.ashishdev.userservice.service.UserService;
 import org.springframework.http.ResponseEntity;
@@ -39,12 +40,12 @@ public class UserController {
     }
 
     @DeleteMapping("/deleteuser/{id}")
-    public ResponseEntity<String> delteUser(@PathVariable Long id){
+    public ResponseEntity<String> deleteUser(@PathVariable Long id){
         return userService.deleteUser(id);
     }
 
     @PostMapping("/login")
-    public ResponseEntity<String> login(@RequestBody UserRequestDTO userRequestDTO){
+    public ResponseEntity<LoginResponseDTO> login(@RequestBody UserRequestDTO userRequestDTO){
         return userService.login(userRequestDTO);
     }
 }

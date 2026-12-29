@@ -2,14 +2,17 @@ package com.ashishdev.userservice.service;
 
 
 import com.ashishdev.userservice.dto.UserRequestDTO;
+import com.ashishdev.userservice.dto.LoginResponseDTO;
+import com.ashishdev.userservice.config.security.JwtSecurity;
 import com.ashishdev.userservice.dto.UserResponseDTO;
 import com.ashishdev.userservice.entity.UserEntiry;
 import com.ashishdev.userservice.repository.UserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.web.bind.annotation.RequestBody;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,30 +23,35 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtSecurity jwtSecurity;
 
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder){
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtSecurity jwtSecurity){
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtSecurity = jwtSecurity;
     }
 
     public ResponseEntity<UserResponseDTO> registerUser(UserRequestDTO userRequestDTO){
+        if (userRequestDTO.getEmail() == null || userRequestDTO.getEmail().isBlank() || userRequestDTO.getPassword() == null || userRequestDTO.getPassword().isBlank() || userRequestDTO.getName() == null || userRequestDTO.getName().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (userRepository.findByEmail(userRequestDTO.getEmail()).isPresent()) return ResponseEntity.status(HttpStatus.CONFLICT).build();
         UserEntiry user = new UserEntiry();
 
-        user.setId(userRequestDTO.getId());
         user.setEmail(userRequestDTO.getEmail());
         user.setName(userRequestDTO.getName());
         user.setPassword(passwordEncoder.encode(userRequestDTO.getPassword()));
-        user.setRole(userRequestDTO.getRole());
+        user.setRole(UserEntiry.Role.USER);
         user.setProfileImage(userRequestDTO.getProfileImage());
 
-        userRepository.save(user);
+        UserEntiry saved = userRepository.save(user);
 
         UserResponseDTO response = new UserResponseDTO();
 
-        response.setProfileImage(user.getProfileImage());
-        response.setName(user.getName());
-        response.setEmail(user.getEmail());
-        response.setId(user.getId());
+        response.setProfileImage(saved.getProfileImage());
+        response.setName(saved.getName());
+        response.setEmail(saved.getEmail());
+        response.setId(saved.getId());
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(response);
@@ -91,6 +99,13 @@ public class UserService {
     }
 
     public ResponseEntity<UserResponseDTO> updateUser(UserRequestDTO userRequestDTO, Long id){
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+        if (!isAdmin && (authentication == null || !String.valueOf(id).equals(authentication.getName()))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
         Optional<UserEntiry> user = userRepository.findById(id);
 
         if(user.isEmpty()){
@@ -100,20 +115,21 @@ public class UserService {
 
         UserEntiry existingUser = user.get();
 
-        existingUser.setName(userRequestDTO.getName());
-        existingUser.setEmail(userRequestDTO.getEmail());
-        existingUser.setProfileImage(userRequestDTO.getProfileImage());
-        existingUser.setRole(userRequestDTO.getRole());
-        existingUser.setPassword(passwordEncoder.encode(userRequestDTO.getPassword()));
+        if (userRequestDTO.getName() != null && !userRequestDTO.getName().isBlank()) existingUser.setName(userRequestDTO.getName());
+        if (userRequestDTO.getEmail() != null && !userRequestDTO.getEmail().isBlank() && !userRequestDTO.getEmail().equals(existingUser.getEmail())) {
+            if (userRepository.findByEmail(userRequestDTO.getEmail()).isPresent()) return ResponseEntity.status(HttpStatus.CONFLICT).build();
+            existingUser.setEmail(userRequestDTO.getEmail());
+        }
+        if (userRequestDTO.getProfileImage() != null) existingUser.setProfileImage(userRequestDTO.getProfileImage());
+        if (userRequestDTO.getPassword() != null && !userRequestDTO.getPassword().isBlank()) existingUser.setPassword(passwordEncoder.encode(userRequestDTO.getPassword()));
 
-
-        userRepository.save(user.get());
+        UserEntiry saved = userRepository.save(existingUser);
 
         UserResponseDTO response = new UserResponseDTO();
-        response.setId(existingUser.getId());
-        response.setName(existingUser.getName());
-        response.setEmail(existingUser.getEmail());
-        response.setProfileImage(existingUser.getProfileImage());
+        response.setId(saved.getId());
+        response.setName(saved.getName());
+        response.setEmail(saved.getEmail());
+        response.setProfileImage(saved.getProfileImage());
 
         return ResponseEntity.status(HttpStatus.OK)
                 .body(response);
@@ -124,41 +140,40 @@ public class UserService {
 
         if(user.isEmpty()){
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                    .body("Sorry User not Found!!");
+                    .body("User not found. ID: " + id);
         }
 
         UserEntiry existUser = user.get();
 
         userRepository.delete(existUser);
 
-        return ResponseEntity.status(HttpStatus.OK).body("User Deleted " + id);
-
-
-
+        return ResponseEntity.status(HttpStatus.OK).body("User deleted successfully. ID: " + id);
     }
 
-    public ResponseEntity<String> login(UserRequestDTO userRequestDTO){
+    public ResponseEntity<LoginResponseDTO> login(UserRequestDTO userRequestDTO){
 
         if (userRequestDTO.getEmail() == null ||
                 userRequestDTO.getEmail().isBlank() ||
                 userRequestDTO.getPassword() == null ||
                 userRequestDTO.getPassword().isBlank()) {
 
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body("Email and password should not be blank");
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
         }
 
 
         Optional<UserEntiry> existUser = userRepository.findByEmail(userRequestDTO.getEmail());
 
         if(existUser.isEmpty()){
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Email Not Found");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         if(!passwordEncoder.matches(userRequestDTO.getPassword(), existUser.get().getPassword())){
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Email Password Wrong");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        return ResponseEntity.status(HttpStatus.OK).body("Token: <------>");
+        UserEntiry user = existUser.get();
+        String role = user.getRole() != null ? user.getRole().name() : UserEntiry.Role.USER.name();
+        String token = jwtSecurity.createToken(user.getId(), user.getEmail(), role);
+        return ResponseEntity.ok(new LoginResponseDTO(token, "Bearer", jwtSecurity.getTokenLifetimeSeconds()));
     }
 }
